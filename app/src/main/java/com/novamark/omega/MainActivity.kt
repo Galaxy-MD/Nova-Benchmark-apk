@@ -103,7 +103,7 @@ private fun ConsumptionManagerTab() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Suivi de consommation",
+            text = "Mesures système réelles",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
@@ -114,7 +114,7 @@ private fun ConsumptionManagerTab() {
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "RAM : ${snap.usedRamMb} / ${snap.totalRamMb} Mo (${snap.ramPercent.toInt()} %)",
+                    text = "RAM globale : ${snap.usedRamMb} / ${snap.totalRamMb} Mo (${snap.ramPercent.toInt()} %)",
                     fontWeight = FontWeight.SemiBold
                 )
                 LinearProgressIndicator(
@@ -146,7 +146,7 @@ private fun ConsumptionManagerTab() {
         }
 
         Text(
-            text = "Consommation par processus / application",
+            text = "Répartition mesurée",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
@@ -160,16 +160,16 @@ private fun ConsumptionManagerTab() {
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "${proc.name} (PID ${proc.pid}) • ${if (proc.isSystem) "Système" else "App"}",
+                        text = if (proc.pid > 0) "${proc.name} (PID ${proc.pid})" else proc.name,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "RAM : ${proc.ramMb} Mo • CPU : ${"%.1f".format(proc.cpuPercent)} %",
+                        text = "RAM : ${proc.ramMb} Mo • CPU mesuré : ${"%.1f".format(proc.cpuPercent)} %",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Batterie : ~${proc.batteryMa} mA • Réseau : ${"%.1f".format(proc.netMb)} Mo",
+                        text = "Trafic réseau : ${"%.1f".format(proc.netMb)} Mo",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )
