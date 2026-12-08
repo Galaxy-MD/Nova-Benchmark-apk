@@ -18,8 +18,8 @@ data class SystemConsumptionSnapshot(
     val ramPercent: Float,
     val cpuPercent: Float,
     val cpuFreqMhz: Float,
+    val cpuTempC: Float,
     val batteryPercent: Int,
-    val batteryTempC: Float,
     val isCharging: Boolean,
     val networkType: String,
     val networkConnected: Boolean,
@@ -53,6 +53,7 @@ object ResourceMonitor {
 
         val cpuPercent = HardwareTelemetryReader.readEffectiveCpuPercent().coerceIn(0f, 100f)
         val cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz()
+        val cpuTempC = HardwareTelemetryReader.readCpuTempCelsius()
 
         val batIntent = try {
             context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -63,9 +64,6 @@ object ResourceMonitor {
         val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val batteryPercent = if (level >= 0 && scale > 0) ((level * 100) / scale).coerceIn(0, 100) else 0
-
-        val tempDeci = batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
-        val batteryTempC = if (tempDeci > 0) tempDeci / 10f else 0f
 
         val status = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
@@ -85,8 +83,8 @@ object ResourceMonitor {
             ramPercent = ramPercent,
             cpuPercent = cpuPercent,
             cpuFreqMhz = cpuFreqMhz,
+            cpuTempC = cpuTempC,
             batteryPercent = batteryPercent,
-            batteryTempC = batteryTempC,
             isCharging = isCharging,
             networkType = networkType,
             networkConnected = networkConnected,
