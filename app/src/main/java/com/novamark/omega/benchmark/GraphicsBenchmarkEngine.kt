@@ -67,9 +67,9 @@ class GraphicsBenchmarkEngine(private val context: Context) {
                 val elapsedMs = (nowMs - startMs).coerceAtLeast(0L)
                 if (elapsedMs >= durationMs) break
 
-                val temp = HardwareScanner.readBestTemperature(context).first
+                val temp: Float? = HardwareScanner.readBestTemperature(context).first
                 if (temp != null) {
-                    maxTemp = if (maxTemp == null) temp else maxOf(maxTemp!!, temp)
+                    maxTemp = maxTemp?.let { prev -> maxOf(prev, temp) } ?: temp
                     if (temp >= CpuBenchmarkEngine.THERMAL_CUT_CELSIUS) {
                         thermalCut.set(true)
                         running.set(false)
@@ -127,6 +127,7 @@ class GraphicsBenchmarkEngine(private val context: Context) {
         val finalAvgFps = if (fpsSamples.isNotEmpty()) fpsSamples.average().toInt() else 0
         val finalLow1Pct = computeOnePercentLow(fpsSamples)
         val gpuScore = ((finalAvgFps * 35) + (finalLow1Pct * 28)).coerceAtLeast(100)
+        val endTemp = HardwareScanner.readBestTemperature(context).first
 
         withContext(NonCancellable + Dispatchers.Main) {
             onLiveUpdate(
@@ -137,7 +138,7 @@ class GraphicsBenchmarkEngine(private val context: Context) {
                     avgFps = finalAvgFps,
                     onePercentLowFps = finalLow1Pct,
                     phase = phase,
-                    tempC = HardwareScanner.readBestTemperature(context).first,
+                    tempC = endTemp,
                     statusText = when {
                         thermalCut.get() -> "Arrêté : température >= 70.0°C"
                         manualStop.get() -> "Arrêté proprement"
