@@ -104,9 +104,7 @@ class CpuBenchmarkEngine(private val context: Context) {
                         x = 1.0
                     }
                     totalOpsCounter.addAndGet(batchSize.toLong() * 2L)
-                    if (iYieldNeeded(batchSize)) {
-                        delay(1L)
-                    }
+                    delay(1L)
                 }
             }
         }
@@ -116,10 +114,10 @@ class CpuBenchmarkEngine(private val context: Context) {
                 delay(200L)
                 val nowMs = SystemClock.elapsedRealtime()
                 val elapsedMs = (nowMs - startMs).coerceAtLeast(0L)
-                val temp = HardwareScanner.readBestTemperature(context).first
-                if (temp != null) {
-                    maxTemp = if (maxTemp == null) temp else maxOf(maxTemp!!, temp)
-                    if (temp >= THERMAL_CUT_CELSIUS) {
+                val tempVal: Float? = HardwareScanner.readBestTemperature(context).first
+                if (tempVal != null) {
+                    maxTemp = maxTemp?.let { prev -> if (tempVal > prev) tempVal else prev } ?: tempVal
+                    if (tempVal >= THERMAL_CUT_CELSIUS) {
                         thermalCut.set(true)
                         running.set(false)
                     }
@@ -137,8 +135,8 @@ class CpuBenchmarkEngine(private val context: Context) {
                     .coerceIn(0, 100)
 
                 val statusMsg = when {
-                    thermalCut.get() -> "Coupure sécurité (${String.format("%.1f", temp ?: THERMAL_CUT_CELSIUS)}°C >= 70°C)"
-                    temp != null && temp >= THERMAL_WARN_CELSIUS -> "Alerte chaleur (${String.format("%.1f", temp)}°C)"
+                    thermalCut.get() -> "Coupure sécurité (${String.format("%.1f", tempVal ?: THERMAL_CUT_CELSIUS)}°C >= 70°C)"
+                    tempVal != null && tempVal >= THERMAL_WARN_CELSIUS -> "Alerte chaleur (${String.format("%.1f", tempVal)}°C)"
                     else -> "Charge lourde ($workerCount threads)"
                 }
 
@@ -150,7 +148,7 @@ class CpuBenchmarkEngine(private val context: Context) {
                             elapsedSec = Math.round((elapsedMs / 1000f) * 10f) / 10f,
                             totalOps = currentOps,
                             mopsPerSec = currentMops,
-                            tempC = temp,
+                            tempC = tempVal,
                             maxTempC = maxTemp,
                             activeWorkers = workerCount,
                             statusText = statusMsg
@@ -186,6 +184,7 @@ class CpuBenchmarkEngine(private val context: Context) {
             manualStop.get() -> "Arrêté proprement"
             else -> "Terminé"
         }
+        val endTemp: Float? = HardwareScanner.readBestTemperature(context).first
 
         withContext(NonCancellable + Dispatchers.Main) {
             onLiveUpdate(
@@ -195,7 +194,7 @@ class CpuBenchmarkEngine(private val context: Context) {
                     elapsedSec = Math.round(totalElapsedSec.toFloat() * 10f) / 10f,
                     totalOps = finalOps,
                     mopsPerSec = 0.0,
-                    tempC = HardwareScanner.readBestTemperature(context).first,
+                    tempC = endTemp,
                     maxTempC = maxTemp,
                     activeWorkers = 0,
                     statusText = finalStatus
@@ -214,8 +213,6 @@ class CpuBenchmarkEngine(private val context: Context) {
             stoppedManually = manualStop.get()
         )
     }
-
-    private fun iYieldNeeded(batchSize: Int): Boolean = batchSize > 0
 
     fun stop() {
         manualStop.set(true)
