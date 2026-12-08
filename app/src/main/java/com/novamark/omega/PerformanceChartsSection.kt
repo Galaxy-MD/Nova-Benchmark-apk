@@ -3,7 +3,12 @@ package com.novamark.omega
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -26,13 +31,18 @@ fun PerformanceChartsSection(
 ) {
     if (samples.isEmpty()) return
 
+    val lastSample = samples.last()
+    val maxFreq = ((samples.maxOfOrNull { it.cpuFreqMhz } ?: 1000f) * 1.15f).coerceAtLeast(1000f)
+    val maxTemp = ((samples.maxOfOrNull { it.tempCelsius } ?: 50f) * 1.15f).coerceAtLeast(50f)
+    val maxRam = (((samples.maxOfOrNull { it.ramAllocatedMb } ?: 256L).toFloat()) * 1.15f).coerceAtLeast(256f)
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         MetricCurveCard(
             title = "Utilisation processeur (%)",
-            latestValue = "${samples.last().cpuUsagePercent.toInt()} %",
+            latestValue = "${lastSample.cpuUsagePercent.toInt()} %",
             values = samples.map { it.cpuUsagePercent },
             maxValue = 100f,
             lineColor = Color(0xFF38BDF8)
@@ -40,25 +50,25 @@ fun PerformanceChartsSection(
 
         MetricCurveCard(
             title = "Vitesse processeur (MHz)",
-            latestValue = "${samples.last().cpuFreqMhz.toInt()} MHz",
+            latestValue = "${lastSample.cpuFreqMhz.toInt()} MHz",
             values = samples.map { it.cpuFreqMhz },
-            maxValue = (samples.maxOf { it.cpuFreqMhz } * 1.15f).coerceAtLeast(1000f),
+            maxValue = maxFreq,
             lineColor = Color(0xFFA855F7)
         )
 
         MetricCurveCard(
             title = "Température (°C)",
-            latestValue = "${samples.last().tempCelsius} °C",
+            latestValue = "${lastSample.tempCelsius} °C",
             values = samples.map { it.tempCelsius },
-            maxValue = (samples.maxOf { it.tempCelsius } * 1.15f).coerceAtLeast(50f),
+            maxValue = maxTemp,
             lineColor = Color(0xFFF97316)
         )
 
         MetricCurveCard(
             title = "RAM allouée (Mo)",
-            latestValue = "${samples.last().ramAllocatedMb} Mo",
+            latestValue = "${lastSample.ramAllocatedMb} Mo",
             values = samples.map { it.ramAllocatedMb.toFloat() },
-            maxValue = (samples.maxOf { it.ramAllocatedMb }.toFloat() * 1.15f).coerceAtLeast(256f),
+            maxValue = maxRam,
             lineColor = Color(0xFF22C55E)
         )
 
