@@ -1,7 +1,5 @@
 package com.novamark.omega
 
-import android.app.ActivityManager
-import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -21,18 +19,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.sin
 import kotlin.system.measureTimeMillis
-
-private object ProcessKiller {
-    fun killBackgroundPackage(context: Context, packageName: String): Boolean {
-        return try {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            am.killBackgroundProcesses(packageName)
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-}
 
 private data class ManagedTask(
     val id: Int,
@@ -384,9 +370,10 @@ private fun BenchmarkLeaderboardTab() {
                             delay(250L)
                         }
                     }
-                    val computedScore = ((4_500_000L / elapsed.coerceAtLeast(1L)) + (checksum.toInt() and 0xFF))
-                        .coerceAtLeast(500L)
-                        .toInt()
+                    val computedScore = (
+                        (4_500_000L / elapsed.coerceAtLeast(1L)).toInt() +
+                            (checksum.toInt() and 0xFF)
+                        ).coerceAtLeast(500)
                     leaderboard = (leaderboard + BenchmarkEntry("Run #${leaderboard.size + 1}", computedScore, elapsed))
                         .sortedByDescending { it.score }
                     progressText = "Terminé en ${elapsed} ms • Score : $computedScore"
