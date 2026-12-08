@@ -142,12 +142,7 @@ private fun ConsumptionManagerTab() {
         }
 
         if (showCharts) {
-            PerformanceChartsSection(
-                samples = samples,
-                globalRamPercent = snap.ramPercent,
-                globalUsedRamMb = snap.usedRamMb,
-                totalRamMb = snap.totalRamMb
-            )
+            PerformanceChartsSection(samples = samples)
         }
 
         Text(
@@ -280,12 +275,7 @@ private fun StressAndCurvesTab() {
         }
 
         if (isRunning) {
-            PerformanceChartsSection(
-                samples = samples,
-                globalRamPercent = snap.ramPercent,
-                globalUsedRamMb = snap.usedRamMb,
-                totalRamMb = snap.totalRamMb
-            )
+            PerformanceChartsSection(samples = samples)
         }
     }
 }
