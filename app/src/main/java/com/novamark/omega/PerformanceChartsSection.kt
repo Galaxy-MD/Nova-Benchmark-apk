@@ -22,8 +22,6 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun PerformanceChartsSection(
     samples: List<TelemetrySample>,
-    stopReason: String?,
-    stoppedAutomatically: Boolean,
     modifier: Modifier = Modifier
 ) {
     if (samples.isEmpty()) return
@@ -32,21 +30,6 @@ fun PerformanceChartsSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (stopReason != null) {
-            Surface(
-                color = if (stoppedAutomatically) Color(0xFF3B1818) else Color(0xFF182A3B),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (stoppedAutomatically) "Arrêt sécurité : $stopReason" else stopReason,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        }
-
         MetricCurveCard(
             title = "Utilisation processeur (%)",
             latestValue = "${samples.last().cpuUsagePercent.toInt()} %",
@@ -80,7 +63,7 @@ fun PerformanceChartsSection(
         )
 
         Text(
-            text = "Tableau des performances",
+            text = "Tableau des performances (en cours)",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
