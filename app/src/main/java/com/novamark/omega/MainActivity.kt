@@ -588,7 +588,7 @@ fun NovaMarkOmegaApp() {
                     }
 
                     AppTab.BENCHMARKS -> {
-                        GlassCard("Stress CPU Multi-Thread", glassCard, glassBorder, textPrimary) {
+                        GlassCard("Stress CPU + RAM Multi-Thread", glassCard, glassBorder, textPrimary) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 CpuScenario.entries.forEach { scenario ->
                                     val selected = scenario == selectedScenario
@@ -619,7 +619,7 @@ fun NovaMarkOmegaApp() {
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7).copy(alpha = 0.9f)),
                                         modifier = Modifier.weight(1f).height(48.dp)
                                     ) {
-                                        Text("STRESS CPU", fontWeight = FontWeight.Black, color = textPrimary)
+                                        Text("STRESS CPU+RAM", fontWeight = FontWeight.Black, color = textPrimary)
                                     }
                                     Button(
                                         onClick = { startGpuTest() },
@@ -650,8 +650,8 @@ fun NovaMarkOmegaApp() {
                                     trackColor = Color(0xFF1E293B).copy(alpha = 0.7f)
                                 )
                                 InfoLine(
-                                    "Télémétrie CPU",
-                                    "${cpuLive.progressPct}% • ${cpuLive.elapsedSec}s • ${cpuLive.mopsPerSec} Mops/s • ${cpuLive.activeWorkers} threads",
+                                    "Télémétrie CPU + RAM",
+                                    "${cpuLive.progressPct}% • ${cpuLive.elapsedSec}s • ${cpuLive.mopsPerSec} Mops/s • ${cpuLive.ramStressMb} Mo RAM • ${cpuLive.activeWorkers} threads",
                                     textSecondary,
                                     textPrimary
                                 )
