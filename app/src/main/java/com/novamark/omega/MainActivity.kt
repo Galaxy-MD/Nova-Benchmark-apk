@@ -43,6 +43,8 @@ import com.novamark.omega.benchmark.*
 import com.novamark.omega.hardware.HardwareScanner
 import com.novamark.omega.network.LeaderboardClient
 import com.novamark.omega.network.LeaderboardEntry
+import com.novamark.omega.update.UpdateManager
+import com.novamark.omega.update.UpdateUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -227,7 +229,65 @@ fun NovaMarkOmegaApp() {
     var boardStatus by remember { mutableStateOf("Prêt") }
     var isSyncingBoard by remember { mutableStateOf(false) }
 
+    var updateState by remember { mutableStateOf(UpdateUiState()) }
+
     val anyRunning = cpuLive.isRunning || gpuLive.isRunning || isScanning
+
+    fun checkUpdateNonBlocking() {
+        if (updateState.isChecking || updateState.isDownloading) return
+        updateState = updateState.copy(isChecking = true, statusMessage = "Vérification des versions...")
+        scope.launch {
+            UpdateManager.checkForUpdate()
+                .onSuccess { info ->
+                    val hasNewer = info.versionCode > updateState.currentVersionCode
+                    updateState = updateState.copy(
+                        isChecking = false,
+                        updateAvailable = hasNewer,
+                        remoteInfo = info,
+                        statusMessage = if (hasNewer) {
+                            "MAJ dispo : v${info.latestVersion} (#${info.versionCode})"
+                        } else {
+                            "À jour : v${updateState.currentVersionName} (#${updateState.currentVersionCode})"
+                        }
+                    )
+                }
+                .onFailure {
+                    updateState = updateState.copy(
+                        isChecking = false,
+                        statusMessage = "v${updateState.currentVersionName} (vérif. hors ligne)"
+                    )
+                }
+        }
+    }
+
+    fun startUpdateNonBlocking() {
+        val info = updateState.remoteInfo ?: return
+        if (updateState.isDownloading) return
+        updateState = updateState.copy(
+            isDownloading = true,
+            downloadPct = 0,
+            statusMessage = "Téléchargement v${info.latestVersion}..."
+        )
+        scope.launch {
+            UpdateManager.downloadAndInstallApk(
+                context = context,
+                apkUrl = info.apkUrl,
+                onProgress = { pct ->
+                    updateState = updateState.copy(downloadPct = pct)
+                }
+            ).onSuccess {
+                updateState = updateState.copy(
+                    isDownloading = false,
+                    statusMessage = "Installateur lancé (v${info.latestVersion})"
+                )
+            }.onFailure { err ->
+                updateState = updateState.copy(
+                    isDownloading = false,
+                    statusMessage = "Erreur MAJ : ${err.message ?: "réseau"}"
+                )
+            }
+        }
+    }
 
     fun runHardwareScan() {
         if (anyRunning) return
@@ -320,6 +380,7 @@ fun NovaMarkOmegaApp() {
 
     LaunchedEffect(Unit) {
         refreshLeaderboard()
+        checkUpdateNonBlocking()
     }
 
     val ambientBg = Brush.verticalGradient(
@@ -355,6 +416,11 @@ fun NovaMarkOmegaApp() {
         animationSpec = tween(200),
         label = "gpuPctAnim"
     )
+    val animatedDlPct by animateFloatAsState(
+        targetValue = (updateState.downloadPct / 100f).coerceIn(0f, 1f),
+        animationSpec = tween(200),
+        label = "dlPctAnim"
+    )
 
     Column(
         modifier = Modifier
@@ -386,7 +452,7 @@ fun NovaMarkOmegaApp() {
                         fontWeight = FontWeight.Black
                     )
                     Text(
-                        text = "LIQUID GLASS • NATIVE",
+                        text = "v${updateState.currentVersionName} (#${updateState.currentVersionCode})",
                         color = cyanAccent,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace
@@ -411,6 +477,59 @@ fun NovaMarkOmegaApp() {
                     .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
+        }
+
+        GlassCard("Versions & Mise à jour", glassCard, glassBorder, textPrimary) {
+            Text(updateState.statusMessage, color = textSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            updateState.remoteInfo?.let { info ->
+                if (info.releaseNotes.isNotBlank()) {
+                    Text(info.releaseNotes, color = textPrimary, fontSize = 12.sp)
+                }
+            }
+            if (updateState.isDownloading) {
+                LinearProgressIndicator(
+                    progress = { animatedDlPct },
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(8.dp)),
+                    color = cyanAccent,
+                    trackColor = Color(0xFF1E293B).copy(alpha = 0.7f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { checkUpdateNonBlocking() },
+                    enabled = !updateState.isChecking && !updateState.isDownloading,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B).copy(alpha = 0.85f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = if (updateState.isChecking) "VÉRIF..." else "VÉRIFIER MAJ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = textPrimary
+                    )
+                }
+                Button(
+                    onClick = { startUpdateNonBlocking() },
+                    enabled = updateState.updateAvailable && !updateState.isDownloading,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (updateState.updateAvailable) Color(0xFF10B981) else Color(0xFF1A263D).copy(alpha = 0.6f)
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = when {
+                            updateState.isDownloading -> "${updateState.downloadPct}%"
+                            updateState.updateAvailable -> "METTRE À JOUR"
+                            else -> "À JOUR"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        color = textPrimary
+                    )
+                }
+            }
         }
 
         LiquidGlassMenu(
