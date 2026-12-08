@@ -1,8 +1,25 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val versionProps = Properties().apply {
+    val propFile = rootProject.file("version.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
+val resolvedVersionCode = (project.findProperty("versionCode")?.toString()?.toIntOrNull())
+    ?: versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull()
+    ?: 1
+
+val resolvedVersionName = (project.findProperty("versionName")?.toString()?.trim())
+    ?: versionProps.getProperty("VERSION_NAME")?.trim()
+    ?: "1.0.0"
 
 android {
     namespace = "com.novamark.omega"
@@ -12,8 +29,8 @@ android {
         applicationId = "com.novamark.omega"
         minSdk = 26
         targetSdk = 35
-        versionCode = (project.findProperty("versionCode")?.toString()?.toIntOrNull()) ?: 1
-        versionName = (project.findProperty("versionName")?.toString()) ?: "1.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
     }
 
     buildTypes {
