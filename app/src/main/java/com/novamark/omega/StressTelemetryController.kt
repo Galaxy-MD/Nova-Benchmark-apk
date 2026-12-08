@@ -5,13 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.os.Process
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.coroutines.coroutineContext
 import kotlin.math.sin
 
 data class TelemetrySample(
@@ -37,7 +35,7 @@ object HardwareTelemetryReader {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        return info.totalMem / (1024 * 1024)
+        return info.totalMem / (1024L * 1024L)
     }
 
     fun readCpuUsagePercent(): Float {
@@ -95,26 +93,20 @@ suspend fun runProtectedStressWithTelemetry(
     onSample: suspend (sample: TelemetrySample, maxRamMb: Long, totalRamMb: Long) -> Unit,
     onFinished: suspend (result: StressRunResult) -> Unit
 ) = withContext(Dispatchers.Default) {
-    try {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE)
-    } catch (_: Exception) {
-    }
-
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     val memInfo = ActivityManager.MemoryInfo()
-    val chunks = mutableListOf<ByteArray>()
-    val samples = mutableListOf<TelemetrySample>()
+    val chunks = ArrayList<ByteArray>()
+    val samples = ArrayList<TelemetrySample>()
 
     am.getMemoryInfo(memInfo)
-    val totalRamMb = memInfo.totalMem / (1024 * 1024)
+    val totalRamMb = memInfo.totalMem / (1024L * 1024L)
     val maxRamMb = ((totalRamMb * ramRatio).toLong()).coerceAtLeast(128L)
 
     var allocatedMb = 0L
     var elapsedSec = 0
-    val stopReason = "Arrêt manuel par l'utilisateur"
 
     try {
-        while (coroutineContext.isActive) {
+        while (isActive) {
             HardwareTelemetryReader.burnCpuBriefly()
 
             if (allocatedMb < maxRamMb) {
@@ -130,19 +122,16 @@ suspend fun runProtectedStressWithTelemetry(
                         chunks.add(block)
                         allocatedMb += stepMb
                     } catch (_: OutOfMemoryError) {
-                        // Relâche un bloc et continue sans couper le test
                         if (chunks.isNotEmpty()) {
-                            val removed = chunks.removeLastOrNull()
-                            if (removed != null) {
-                                allocatedMb = (allocatedMb - (removed.size / (1024 * 1024))).coerceAtLeast(0L)
-                            }
+                            val removed = chunks.removeAt(chunks.lastIndex)
+                            allocatedMb = (allocatedMb - (removed.size / (1024L * 1024L))).coerceAtLeast(0L)
                         }
                     }
                 }
             }
 
             am.getMemoryInfo(memInfo)
-            val availMb = memInfo.availMem / (1024 * 1024)
+            val availMb = memInfo.availMem / (1024L * 1024L)
             val cpuUsage = HardwareTelemetryReader.readCpuUsagePercent()
             val cpuFreq = HardwareTelemetryReader.readCpuFreqMhz()
             val tempC = HardwareTelemetryReader.readTempCelsius(context)
@@ -167,7 +156,7 @@ suspend fun runProtectedStressWithTelemetry(
             onFinished(
                 StressRunResult(
                     stoppedAutomatically = false,
-                    stopReason = stopReason,
+                    stopReason = "Arrêt manuel par l'utilisateur",
                     samples = samples.toList()
                 )
             )
