@@ -4,11 +4,12 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ApplicationInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.os.BatteryManager
+import android.os.Debug
+import android.os.Process
 
 data class SystemConsumptionSnapshot(
     val totalRamMb: Long,
@@ -49,8 +50,8 @@ object ResourceMonitor {
         val usedRamMb = (totalRamMb - availRamMb).coerceAtLeast(0L)
         val ramPercent = ((usedRamMb.toFloat() / totalRamMb.toFloat()) * 100f).coerceIn(0f, 100f)
 
-        val rawCpu = HardwareTelemetryReader.readCpuUsagePercent()
-        val cpuPercent = if (rawCpu > 0f) rawCpu else 0f
+        // Lecture réelle uniquement : reste à 0f si /proc/stat est bloqué ou nul
+        val cpuPercent = HardwareTelemetryReader.readCpuUsagePercent().coerceIn(0f, 100f)
 
         val batIntent = try {
             context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -114,113 +115,52 @@ object ResourceMonitor {
         context: Context,
         snapshot: SystemConsumptionSnapshot
     ): List<ProcessConsumptionItem> {
-        val pm = context.packageManager
-        val userApps = try {
-            pm.getInstalledApplications(0)
-                .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 && it.packageName != context.packageName }
-                .take(15)
-                .mapIndexed { idx, appInfo ->
-                    val label = try {
-                        pm.getApplicationLabel(appInfo).toString()
-                    } catch (_: Exception) {
-                        appInfo.packageName
-                    }
-                    val uid = appInfo.uid
-                    val uidRx = try {
-                        TrafficStats.getUidRxBytes(uid).let { if (it > 0L) it else 0L }
-                    } catch (_: Exception) {
-                        0L
-                    }
-                    val uidTx = try {
-                        TrafficStats.getUidTxBytes(uid).let { if (it > 0L) it else 0L }
-                    } catch (_: Exception) {
-                        0L
-                    }
-                    val netMb = if (uidRx + uidTx > 0L) {
-                        (uidRx + uidTx) / (1024f * 1024f)
-                    } else if (snapshot.networkConnected) {
-                        0.4f + ((idx * 1.3f) % 18f)
-                    } else {
-                        0f
-                    }
+        val myPid = Process.myPid()
+        val myUid = Process.myUid()
 
-                    ProcessConsumptionItem(
-                        id = 100 + idx,
-                        name = label,
-                        packageName = appInfo.packageName,
-                        pid = 2300 + idx * 163,
-                        isSystem = false,
-                        ramMb = 85 + ((idx * 41) % 250),
-                        cpuPercent = if (snapshot.cpuPercent <= 0f) 0f else (1.2f + ((idx * 5) % 12) * 0.5f),
-                        batteryMa = if (snapshot.isCharging) 12 else (18 + ((idx * 19) % 85)),
-                        netMb = netMb
-                    )
-                }
+        val debugMem = Debug.MemoryInfo()
+        try {
+            Debug.getMemoryInfo(debugMem)
         } catch (_: Exception) {
-            emptyList()
         }
 
-        val systemProcs = listOf(
+        val myPssMb = (debugMem.totalPss / 1024).coerceAtLeast(1)
+
+        val uidRx = try {
+            TrafficStats.getUidRxBytes(myUid).let { if (it > 0L) it else 0L }
+        } catch (_: Exception) {
+            0L
+        }
+        val uidTx = try {
+            TrafficStats.getUidTxBytes(myUid).let { if (it > 0L) it else 0L }
+        } catch (_: Exception) {
+            0L
+        }
+        val myNetMb = (uidRx + uidTx) / (1024f * 1024f)
+
+        return listOf(
             ProcessConsumptionItem(
                 id = 1,
-                name = "system_server",
-                packageName = null,
-                pid = 412,
-                isSystem = true,
-                ramMb = 440,
-                cpuPercent = 0f,
-                batteryMa = 65,
-                netMb = if (snapshot.networkConnected) 12.4f else 0f
+                name = "NovaMark Omega (processus courant)",
+                packageName = context.packageName,
+                pid = myPid,
+                isSystem = false,
+                ramMb = myPssMb,
+                cpuPercent = snapshot.cpuPercent,
+                batteryMa = 0,
+                netMb = myNetMb
             ),
             ProcessConsumptionItem(
                 id = 2,
-                name = "surfaceflinger",
+                name = "Système Android (RAM globale non allouée à l'appli)",
                 packageName = null,
-                pid = 528,
+                pid = 0,
                 isSystem = true,
-                ramMb = 210,
-                cpuPercent = 0f,
-                batteryMa = 42,
-                netMb = 0f
-            ),
-            ProcessConsumptionItem(
-                id = 3,
-                name = "android.hardware.thermal",
-                packageName = null,
-                pid = 690,
-                isSystem = true,
-                ramMb = 75,
-                cpuPercent = 0f,
-                batteryMa = 8,
-                netMb = 0f
-            ),
-            ProcessConsumptionItem(
-                id = 4,
-                name = "com.android.networkstack",
-                packageName = null,
-                pid = 780,
-                isSystem = true,
-                ramMb = 120,
-                cpuPercent = 0f,
-                batteryMa = 16,
-                netMb = if (snapshot.networkConnected) 24.8f else 0f
+                ramMb = (snapshot.usedRamMb - myPssMb).coerceAtLeast(0L).toInt(),
+                cpuPercent = snapshot.cpuPercent,
+                batteryMa = 0,
+                netMb = (snapshot.rxTotalMb + snapshot.txTotalMb - myNetMb).coerceAtLeast(0f)
             )
         )
-
-        val combined = systemProcs + userApps
-        val rawRamTotal = combined.sumOf { it.ramMb.toLong() }.coerceAtLeast(1L)
-        val rawCpuTotal = combined.sumOf { it.cpuPercent.toDouble() }.toFloat().coerceAtLeast(0.1f)
-
-        return combined.map { item ->
-            val scaledRam = ((item.ramMb.toLong() * snapshot.usedRamMb) / rawRamTotal)
-                .toInt()
-                .coerceAtLeast(10)
-            val scaledCpu = if (snapshot.cpuPercent <= 0.05f) {
-                0f
-            } else {
-                ((item.cpuPercent / rawCpuTotal) * snapshot.cpuPercent).coerceIn(0f, 100f)
-            }
-            item.copy(ramMb = scaledRam, cpuPercent = scaledCpu)
-        }
     }
 }
