@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Process
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -30,6 +32,8 @@ data class StressRunResult(
 object HardwareTelemetryReader {
     private var prevTotal: Long = 0L
     private var prevIdle: Long = 0L
+    private var prevProcTicks: Long = 0L
+    private var prevProcTimeMs: Long = 0L
 
     fun getTotalRamMb(context: Context): Long {
         return try {
@@ -60,6 +64,39 @@ object HardwareTelemetryReader {
         }
     }
 
+    fun readAppCpuPercent(): Float {
+        return try {
+            val pid = Process.myPid()
+            val statText = File("/proc/$pid/stat").readText().trim()
+            val closeParen = statText.lastIndexOf(')')
+            if (closeParen < 0) return 0f
+            val afterParen = statText.substring(closeParen + 2).split(" ")
+            val utime = afterParen.getOrNull(11)?.toLongOrNull() ?: return 0f
+            val stime = afterParen.getOrNull(12)?.toLongOrNull() ?: return 0f
+            val procTicks = utime + stime
+            val nowMs = SystemClock.elapsedRealtime()
+
+            val oldTicks = prevProcTicks
+            val oldMs = prevProcTimeMs
+            prevProcTicks = procTicks
+            prevProcTimeMs = nowMs
+
+            if (oldTicks == 0L || oldMs == 0L || nowMs <= oldMs) return 0f
+            val deltaTicks = (procTicks - oldTicks).coerceAtLeast(0L)
+            val deltaSec = (nowMs - oldMs) / 1000f
+            val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+            (((deltaTicks / 100f) / (deltaSec * cores)) * 100f).coerceIn(0f, 100f)
+        } catch (_: Exception) {
+            0f
+        }
+    }
+
+    fun readEffectiveCpuPercent(): Float {
+        val globalCpu = readCpuUsagePercent()
+        val appCpu = readAppCpuPercent()
+        return if (globalCpu > 0f) globalCpu else appCpu
+    }
+
     fun readCpuFreqMhz(): Float {
         for (cpuIdx in 0..7) {
             val path = "/sys/devices/system/cpu/cpu$cpuIdx/cpufreq/scaling_cur_freq"
@@ -72,7 +109,6 @@ object HardwareTelemetryReader {
                     }
                 }
             } catch (_: Exception) {
-                // Essaie le cœur suivant si l'accès est refusé
             }
         }
         return 0f
@@ -124,7 +160,6 @@ suspend fun runProtectedStressWithTelemetry(
             am.getMemoryInfo(memInfo)
             val availMb = memInfo.availMem / (1024L * 1024L)
 
-            // Garde une marge de sécurité pour éviter que le système ne tue l'appli
             val safeTargetMb = minOf(maxRamMb, (allocatedMb + (availMb * 0.6).toLong()).coerceAtLeast(allocatedMb))
 
             if (allocatedMb < safeTargetMb && !memInfo.lowMemory) {
@@ -154,7 +189,7 @@ suspend fun runProtectedStressWithTelemetry(
             val updatedAvailMb = memInfo.availMem / (1024L * 1024L)
             val sample = TelemetrySample(
                 elapsedSec = elapsedSec,
-                cpuUsagePercent = HardwareTelemetryReader.readCpuUsagePercent(),
+                cpuUsagePercent = HardwareTelemetryReader.readEffectiveCpuPercent(),
                 cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz(),
                 tempCelsius = HardwareTelemetryReader.readTempCelsius(context),
                 ramAllocatedMb = allocatedMb,
