@@ -11,6 +11,7 @@ import android.os.StatFs
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -53,7 +54,7 @@ object HardwareScanner {
                 if (socMfr.isNotEmpty() && !socMfr.equals("unknown", ignoreCase = true)
                     && !socModel.contains(socMfr, ignoreCase = true)
                 ) {
-                    parts.add("$socMfr$socModel")
+                    parts.add("$socMfr $socModel")
                 } else {
                     parts.add(socModel)
                 }
@@ -119,7 +120,7 @@ object HardwareScanner {
     private fun readFreqMhz(path: String): Int {
         return runCatching {
             val khz = File(path).readText().trim().toLong()
-            if (khz > 0) (khz / 1000L).toInt() else -1
+            if (khz > 0L) (khz / 1000L).toInt() else -1
         }.getOrDefault(-1)
     }
 
@@ -149,7 +150,7 @@ object HardwareScanner {
         val tokens = statLine.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
         if (tokens.size < 4) return 0
 
-        val idle = tokens[3] + (tokens.getOrElse(4) { 0L })
+        val idle = tokens[3] + tokens.getOrElse(4) { 0L }
         val total = tokens.sum()
         val prev = prevCpuSample
         prevCpuSample = PrevCpuSample(idle = idle, total = total)
@@ -170,10 +171,15 @@ object HardwareScanner {
                 base.listFiles()?.filter { it.name.startsWith("thermal_zone") }?.forEach { zone ->
                     val tempRaw = runCatching { File(zone, "temp").readText().trim().toFloat() }.getOrNull()
                     if (tempRaw != null) {
-                        val c = if (tempRaw > 500f) tempRaw / 1000f else if (tempRaw > 150f) tempRaw / 10f else tempRaw
+                        val c = when {
+                            tempRaw > 500f -> tempRaw / 1000f
+                            tempRaw > 150f -> tempRaw / 10f
+                            else -> tempRaw
+                        }
                         if (c in 5f..125f) {
                             val zType = runCatching { File(zone, "type").readText().trim() }.getOrDefault(zone.name)
-                            if (maxZoneTemp == null || c > maxZoneTemp!!) {
+                            val currentMax = maxZoneTemp
+                            if (currentMax == null || c > currentMax) {
                                 maxZoneTemp = c
                                 maxZoneLabel = zType
                             }
@@ -187,12 +193,13 @@ object HardwareScanner {
         val rawBat = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
         val batTemp = if (rawBat > 0) rawBat / 10f else null
 
+        val zoneVal = maxZoneTemp
         return when {
-            maxZoneTemp != null && batTemp != null -> {
-                if (maxZoneTemp!! >= batTemp) maxZoneTemp to "Thermal ($maxZoneLabel)"
+            zoneVal != null && batTemp != null -> {
+                if (zoneVal >= batTemp) zoneVal to "Thermal ($maxZoneLabel)"
                 else batTemp to "Batterie"
             }
-            maxZoneTemp != null -> maxZoneTemp to "Thermal ($maxZoneLabel)"
+            zoneVal != null -> zoneVal to "Thermal ($maxZoneLabel)"
             batTemp != null -> batTemp to "Batterie"
             else -> null to "Non exposé par l'OS"
         }
@@ -206,7 +213,7 @@ object HardwareScanner {
         }
         val elapsedSec = ((System.nanoTime() - t0).coerceAtLeast(100_000L)) / 1_000_000_000.0
         val ops = iterations.toDouble() * 3.0
-        return if (acc == -99999.0) 0.0 else Math.round(((ops / elapsedSec) / 1_000_000.0) * 10.0) / 10.0
+        return if (acc == -99999.0) 0.0 else ((ops / elapsedSec) / 1_000_000.0 * 10.0).roundToInt() / 10.0
     }
 
     fun scanAll(context: Context, withCpuProbe: Boolean = false): DeviceSpecs {
@@ -222,22 +229,22 @@ object HardwareScanner {
         var ramPct = 0
         if (am != null) {
             am.getMemoryInfo(memInfo)
-            totalRamMb = memInfo.totalMem / (1024 * 1024)
-            val availMb = memInfo.availMem / (1024 * 1024)
+            totalRamMb = memInfo.totalMem / (1024L * 1024L)
+            val availMb = memInfo.availMem / (1024L * 1024L)
             usedRamMb = (totalRamMb - availMb).coerceAtLeast(0L)
-            ramPct = if (totalRamMb > 0) ((usedRamMb * 100) / totalRamMb).toInt() else 0
+            ramPct = if (totalRamMb > 0L) ((usedRamMb * 100L) / totalRamMb).toInt() else 0
         }
 
         val stat = StatFs(Environment.getDataDirectory().path)
         val totalBytes = stat.blockSizeLong * stat.blockCountLong
         val freeBytes = stat.blockSizeLong * stat.availableBlocksLong
-        val totalGb = Math.round(totalBytes / (1024.0 * 1024.0 * 1024.0))
-        val freeGb = Math.round(freeBytes / (1024.0 * 1024.0 * 1024.0))
+        val totalGb = (totalBytes / (1024.0 * 1024.0 * 1024.0)).roundToInt().toLong()
+        val freeGb = (freeBytes / (1024.0 * 1024.0 * 1024.0)).roundToInt().toLong()
 
         val mops = if (withCpuProbe) measureCpuMops() else 0.0
 
         return DeviceSpecs(
-            deviceName = "${Build.MANUFACTURER}${Build.MODEL}",
+            deviceName = "${Build.MANUFACTURER} ${Build.MODEL}",
             osVersion = "Android ${Build.VERSION.RELEASE}",
             cpuName = cpuName,
             socYearEstimate = estimateSocYear(cpuName),
