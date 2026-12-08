@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    NovaMarkStressScreen()
+                    NovaMarkMainScreen()
                 }
             }
         }
@@ -32,7 +32,30 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun NovaMarkStressScreen() {
+fun NovaMarkMainScreen() {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("Stress RAM 90%", "Outils & Infos")
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = selectedTab) {
+            tabs.forEachIndexed { index, title ->
+                Tab(
+                    selected = selectedTab == index,
+                    onClick = { selectedTab = index },
+                    text = { Text(title) }
+                )
+            }
+        }
+
+        when (selectedTab) {
+            0 -> StressRam90Tab()
+            else -> ToolsAndInfoTab()
+        }
+    }
+}
+
+@Composable
+private fun StressRam90Tab() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -44,8 +67,6 @@ fun NovaMarkStressScreen() {
     var currentAllocatedMb by remember { mutableLongStateOf(0L) }
     var currentAvailMb by remember { mutableLongStateOf(0L) }
     var samples by remember { mutableStateOf<List<TelemetrySample>>(emptyList()) }
-    var stopReason by remember { mutableStateOf<String?>(null) }
-    var stoppedAutomatically by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -60,7 +81,7 @@ fun NovaMarkStressScreen() {
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "Version ${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) • RAM détectée : ${totalRamMb} Mo • Plafond 90 % : ${maxRamMb} Mo",
+            text = "v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) • RAM détectée : ${totalRamMb} Mo • Cible 90 % : ${maxRamMb} Mo",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -73,8 +94,6 @@ fun NovaMarkStressScreen() {
                 enabled = !isRunning,
                 onClick = {
                     samples = emptyList()
-                    stopReason = null
-                    stoppedAutomatically = false
                     currentAllocatedMb = 0L
                     isRunning = true
 
@@ -83,17 +102,15 @@ fun NovaMarkStressScreen() {
                             context = context,
                             blockSizeMb = 64,
                             ramRatio = 0.9,
-                            minFreeRamMb = 512L,
-                            maxTempCelsius = 45.0f,
                             onSample = { sample, _, _ ->
                                 currentAllocatedMb = sample.ramAllocatedMb
                                 currentAvailMb = sample.ramAvailMb
                                 samples = samples + sample
                             },
-                            onFinished = { result ->
+                            onFinished = {
                                 isRunning = false
-                                stoppedAutomatically = result.stoppedAutomatically
-                                stopReason = result.stopReason
+                                samples = emptyList()
+                                currentAllocatedMb = 0L
                             }
                         )
                     }
@@ -111,6 +128,8 @@ fun NovaMarkStressScreen() {
                 onClick = {
                     job?.cancel()
                     isRunning = false
+                    samples = emptyList()
+                    currentAllocatedMb = 0L
                 },
                 modifier = Modifier.weight(1f)
             ) {
@@ -128,10 +147,40 @@ fun NovaMarkStressScreen() {
             }
         }
 
-        PerformanceChartsSection(
-            samples = samples,
-            stopReason = stopReason,
-            stoppedAutomatically = stoppedAutomatically
+        // Visible uniquement pendant le test actif
+        if (isRunning) {
+            PerformanceChartsSection(samples = samples)
+        }
+    }
+}
+
+@Composable
+private fun ToolsAndInfoTab() {
+    val context = LocalContext.current
+    val totalRamMb = remember { HardwareTelemetryReader.getTotalRamMb(context) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Outils & Diagnostic Système",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
         )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Application : NovaMark Omega")
+                Text("Version : ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                Text("Mémoire RAM totale détectée : $totalRamMb Mo")
+                Text("Cible stress RAM : ${((totalRamMb * 0.9).toLong()).coerceAtLeast(128L)} Mo (90 %)")
+            }
+        }
     }
 }
