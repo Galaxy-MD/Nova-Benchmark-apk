@@ -1,6 +1,10 @@
 package com.novamark.omega
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -75,6 +79,7 @@ private fun ConsumptionManagerTab() {
         mutableStateOf(ResourceMonitor.buildProcessConsumptionList(context, initialSnap))
     }
     var showCharts by remember { mutableStateOf(true) }
+    var overlayActive by remember { mutableStateOf(false) }
     var samples by remember { mutableStateOf<List<TelemetrySample>>(emptyList()) }
 
     LaunchedEffect(Unit) {
@@ -134,6 +139,34 @@ private fun ConsumptionManagerTab() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        Button(
+            onClick = {
+                if (!Settings.canDrawOverlays(context)) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                    context.startActivity(intent)
+                } else {
+                    val svcIntent = Intent(context, OverlayTelemetryService::class.java)
+                    if (!overlayActive) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            context.startForegroundService(svcIntent)
+                        } else {
+                            context.startService(svcIntent)
+                        }
+                        overlayActive = true
+                    } else {
+                        context.stopService(svcIntent)
+                        overlayActive = false
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (overlayActive) "Masquer la bulle flottante" else "Afficher par-dessus (jeux / applis)")
         }
 
         OutlinedButton(
