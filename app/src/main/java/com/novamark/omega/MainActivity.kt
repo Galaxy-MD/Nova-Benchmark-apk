@@ -86,7 +86,7 @@ private fun ConsumptionManagerTab() {
             samples = (samples + TelemetrySample(
                 elapsedSec = sec++,
                 cpuUsagePercent = current.cpuPercent,
-                cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz(),
+                cpuFreqMhz = current.cpuFreqMhz,
                 tempCelsius = current.batteryTempC,
                 ramAllocatedMb = current.usedRamMb,
                 ramAvailMb = current.availRamMb
@@ -122,7 +122,7 @@ private fun ConsumptionManagerTab() {
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "CPU : ${snap.cpuPercent.toInt()} % • Batterie : ${snap.batteryPercent} % (${if (snap.isCharging) "En charge" else "Sur batterie"}) • Temp : ${snap.batteryTempC} °C",
+                    text = "CPU : ${"%.1f".format(snap.cpuPercent)} % (${snap.cpuFreqMhz.toInt()} MHz) • Batterie : ${snap.batteryPercent} % (${if (snap.isCharging) "En charge" else "Sur batterie"}) • Temp : ${snap.batteryTempC} °C",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -325,7 +325,7 @@ private fun BenchmarkLeaderboardTab() {
                             }
                             liveSamples = liveSamples + TelemetrySample(
                                 elapsedSec = step,
-                                cpuUsagePercent = 0f,
+                                cpuUsagePercent = HardwareTelemetryReader.readEffectiveCpuPercent(),
                                 cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz(),
                                 tempCelsius = 0f,
                                 ramAllocatedMb = (step * 48L),
