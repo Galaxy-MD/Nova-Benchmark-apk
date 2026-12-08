@@ -162,45 +162,59 @@ object HardwareScanner {
     }
 
     fun readBestTemperature(context: Context): Pair<Float?, String> {
-        var maxZoneTemp: Float? = null
-        var maxZoneLabel = "Capteur SoC"
+        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val rawBat = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
+        val batTemp = if (rawBat > 0) rawBat / 10f else null
+
+        var bestZoneTemp: Float? = null
+        var bestZoneLabel = ""
 
         runCatching {
             val base = File("/sys/class/thermal")
             if (base.exists() && base.isDirectory) {
                 base.listFiles()?.filter { it.name.startsWith("thermal_zone") }?.forEach { zone ->
-                    val tempRaw = runCatching { File(zone, "temp").readText().trim().toFloat() }.getOrNull()
-                    if (tempRaw != null) {
-                        val c = when {
-                            tempRaw > 500f -> tempRaw / 1000f
-                            tempRaw > 150f -> tempRaw / 10f
-                            else -> tempRaw
-                        }
-                        if (c in 5f..125f) {
-                            val zType = runCatching { File(zone, "type").readText().trim() }.getOrDefault(zone.name)
-                            val currentMax = maxZoneTemp
-                            if (currentMax == null || c > currentMax) {
-                                maxZoneTemp = c
-                                maxZoneLabel = zType
-                            }
+                    val zType = runCatching { File(zone, "type").readText().trim().lowercase() }.getOrDefault("")
+                    if (zType.contains("mdm") || zType.contains("modem") || zType.contains("pa") ||
+                        zType.contains("camera") || zType.contains("test")
+                    ) {
+                        return@forEach
+                    }
+
+                    val rawText = runCatching { File(zone, "temp").readText().trim() }.getOrNull() ?: return@forEach
+                    val tempRaw = rawText.toFloatOrNull() ?: return@forEach
+                    val c = when {
+                        tempRaw > 1000f -> tempRaw / 1000f
+                        tempRaw in 150f..1000f -> tempRaw / 10f
+                        else -> tempRaw
+                    }
+
+                    if (c in 15.0f..68.0f) {
+                        val isPreferredZone = zType.contains("cpu") || zType.contains("ap") ||
+                            zType.contains("soc") || zType.contains("skin") || zType.contains("tsens")
+                        val currentBest = bestZoneTemp
+                        if (currentBest == null ||
+                            (isPreferredZone && c > currentBest) ||
+                            (!isPreferredZone && bestZoneLabel.isEmpty() && c > currentBest)
+                        ) {
+                            bestZoneTemp = c
+                            bestZoneLabel = if (zType.isNotEmpty()) zType else zone.name
                         }
                     }
                 }
             }
         }
 
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val rawBat = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
-        val batTemp = if (rawBat > 0) rawBat / 10f else null
-
-        val zoneVal = maxZoneTemp
+        val zoneVal = bestZoneTemp
         return when {
-            zoneVal != null && batTemp != null -> {
-                if (zoneVal >= batTemp) zoneVal to "Thermal ($maxZoneLabel)"
-                else batTemp to "Batterie"
+            batTemp != null && zoneVal != null -> {
+                if (abs(zoneVal - batTemp) <= 15.0f) {
+                    maxOf(zoneVal, batTemp) to "Thermal ($bestZoneLabel)"
+                } else {
+                    batTemp to "Batterie (filtre anti-fausse sonde)"
+                }
             }
-            zoneVal != null -> zoneVal to "Thermal ($maxZoneLabel)"
             batTemp != null -> batTemp to "Batterie"
+            zoneVal != null -> zoneVal to "Thermal ($bestZoneLabel)"
             else -> null to "Non exposé par l'OS"
         }
     }
