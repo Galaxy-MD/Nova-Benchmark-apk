@@ -22,7 +22,9 @@ jobs:
           NAME=$(grep -E '^VERSION_NAME=' version.properties | cut -d'=' -f2- | tr -d '\r')
           CODE=$(grep -E '^VERSION_CODE=' version.properties | cut -d'=' -f2- | tr -d '\r')
           NOTES=$(grep -E '^RELEASE_NOTES=' version.properties | cut -d'=' -f2- | tr -d '\r')
+          SAFE_TAG=$(printf "v%s" "${NAME:-1.0.0}" | sed -E 's/[[:space:]()]+/-/g; s/^-+//; s/-+$//')
           echo "name=${NAME:-1.0.0}" >> "$GITHUB_OUTPUT"
+          echo "safe_tag=${SAFE_TAG:-v1.0.0}" >> "$GITHUB_OUTPUT"
           echo "code=${CODE:-1}" >> "$GITHUB_OUTPUT"
           echo "notes=${NOTES:-Build automatique}" >> "$GITHUB_OUTPUT"
 
@@ -45,7 +47,7 @@ jobs:
       - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.ver.outputs.name }}
+          tag_name: ${{ steps.ver.outputs.safe_tag }}
           name: NovaMark Omega v${{ steps.ver.outputs.name }} (#${{ steps.ver.outputs.code }})
           body: |
             ${{ steps.ver.outputs.notes }}
