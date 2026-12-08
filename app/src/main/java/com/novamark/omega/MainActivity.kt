@@ -87,13 +87,15 @@ private fun ConsumptionManagerTab() {
                 elapsedSec = sec++,
                 cpuUsagePercent = current.cpuPercent,
                 cpuFreqMhz = current.cpuFreqMhz,
-                tempCelsius = current.batteryTempC,
+                tempCelsius = current.cpuTempC,
                 ramAllocatedMb = current.usedRamMb,
                 ramAvailMb = current.availRamMb
             )).takeLast(40)
             delay(1500L)
         }
     }
+
+    val cpuTempLabel = if (snap.cpuTempC > 0f) "${"%.1f".format(snap.cpuTempC)} °C" else "N/D"
 
     Column(
         modifier = Modifier
@@ -122,7 +124,7 @@ private fun ConsumptionManagerTab() {
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "CPU : ${"%.1f".format(snap.cpuPercent)} % (${snap.cpuFreqMhz.toInt()} MHz) • Batterie : ${snap.batteryPercent} % (${if (snap.isCharging) "En charge" else "Sur batterie"}) • Temp : ${snap.batteryTempC} °C",
+                    text = "CPU : ${"%.1f".format(snap.cpuPercent)} % (${snap.cpuFreqMhz.toInt()} MHz) • Processeur température : $cpuTempLabel • Batterie : ${snap.batteryPercent} % (${if (snap.isCharging) "En charge" else "Sur batterie"})",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -327,7 +329,7 @@ private fun BenchmarkLeaderboardTab() {
                                 elapsedSec = step,
                                 cpuUsagePercent = HardwareTelemetryReader.readEffectiveCpuPercent(),
                                 cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz(),
-                                tempCelsius = 0f,
+                                tempCelsius = HardwareTelemetryReader.readCpuTempCelsius(),
                                 ramAllocatedMb = (step * 48L),
                                 ramAvailMb = 1024L
                             )
