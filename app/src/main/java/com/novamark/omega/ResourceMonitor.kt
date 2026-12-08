@@ -17,6 +17,7 @@ data class SystemConsumptionSnapshot(
     val usedRamMb: Long,
     val ramPercent: Float,
     val cpuPercent: Float,
+    val cpuFreqMhz: Float,
     val batteryPercent: Int,
     val batteryTempC: Float,
     val isCharging: Boolean,
@@ -50,8 +51,8 @@ object ResourceMonitor {
         val usedRamMb = (totalRamMb - availRamMb).coerceAtLeast(0L)
         val ramPercent = ((usedRamMb.toFloat() / totalRamMb.toFloat()) * 100f).coerceIn(0f, 100f)
 
-        // Lecture réelle uniquement : reste à 0f si /proc/stat est bloqué ou nul
-        val cpuPercent = HardwareTelemetryReader.readCpuUsagePercent().coerceIn(0f, 100f)
+        val cpuPercent = HardwareTelemetryReader.readEffectiveCpuPercent().coerceIn(0f, 100f)
+        val cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz()
 
         val batIntent = try {
             context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -83,6 +84,7 @@ object ResourceMonitor {
             usedRamMb = usedRamMb,
             ramPercent = ramPercent,
             cpuPercent = cpuPercent,
+            cpuFreqMhz = cpuFreqMhz,
             batteryPercent = batteryPercent,
             batteryTempC = batteryTempC,
             isCharging = isCharging,
@@ -157,7 +159,7 @@ object ResourceMonitor {
                 pid = 0,
                 isSystem = true,
                 ramMb = (snapshot.usedRamMb - myPssMb).coerceAtLeast(0L).toInt(),
-                cpuPercent = snapshot.cpuPercent,
+                cpuPercent = 0f,
                 batteryMa = 0,
                 netMb = (snapshot.rxTotalMb + snapshot.txTotalMb - myNetMb).coerceAtLeast(0f)
             )
