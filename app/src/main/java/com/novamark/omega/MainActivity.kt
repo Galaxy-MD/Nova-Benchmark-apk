@@ -1,6 +1,5 @@
 package com.novamark.omega
 
-import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,18 +18,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.sin
 import kotlin.system.measureTimeMillis
-
-private data class ManagedTask(
-    val id: Int,
-    val name: String,
-    val packageName: String?,
-    val pid: Int,
-    val isSystem: Boolean,
-    val ramMb: Int,
-    val cpuPercent: Int,
-    val active: Boolean = true,
-    val lastActionStatus: String? = null
-)
 
 private data class BenchmarkEntry(
     val label: String,
@@ -57,7 +44,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun NovaMarkOmegaApp() {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Stress & Courbes", "Tâches", "Benchmark")
+    val tabs = listOf("Consommation", "Stress RAM", "Benchmark")
 
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = selectedTab) {
@@ -71,9 +58,128 @@ fun NovaMarkOmegaApp() {
         }
 
         when (selectedTab) {
-            0 -> StressAndCurvesTab()
-            1 -> TaskManagerTab()
+            0 -> ConsumptionManagerTab()
+            1 -> StressAndCurvesTab()
             else -> BenchmarkLeaderboardTab()
+        }
+    }
+}
+
+@Composable
+private fun ConsumptionManagerTab() {
+    val context = LocalContext.current
+    val initialSnap = remember { ResourceMonitor.readSnapshot(context) }
+
+    var snap by remember { mutableStateOf(initialSnap) }
+    var processes by remember {
+        mutableStateOf(ResourceMonitor.buildProcessConsumptionList(context, initialSnap))
+    }
+    var showCharts by remember { mutableStateOf(true) }
+    var samples by remember { mutableStateOf<List<TelemetrySample>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        var sec = 0
+        while (true) {
+            val current = ResourceMonitor.readSnapshot(context)
+            snap = current
+            processes = ResourceMonitor.buildProcessConsumptionList(context, current)
+            samples = (samples + TelemetrySample(
+                elapsedSec = sec++,
+                cpuUsagePercent = current.cpuPercent,
+                cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz(),
+                tempCelsius = current.batteryTempC,
+                ramAllocatedMb = current.usedRamMb,
+                ramAvailMb = current.availRamMb
+            )).takeLast(40)
+            delay(1500L)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Suivi de consommation",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "RAM : ${snap.usedRamMb} / ${snap.totalRamMb} Mo (${snap.ramPercent.toInt()} %)",
+                    fontWeight = FontWeight.SemiBold
+                )
+                LinearProgressIndicator(
+                    progress = { (snap.ramPercent / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "CPU : ${snap.cpuPercent.toInt()} % • Batterie : ${snap.batteryPercent} % (${if (snap.isCharging) "En charge" else "Sur batterie"}) • Temp : ${snap.batteryTempC} °C",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Réseau : ${snap.networkType} (${if (snap.networkConnected) "Connecté" else "Hors ligne"}) • ↓ ${"%.1f".format(snap.rxTotalMb)} Mo / ↑ ${"%.1f".format(snap.txTotalMb)} Mo",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        OutlinedButton(
+            onClick = { showCharts = !showCharts },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (showCharts) "Masquer les courbes" else "Afficher les courbes")
+        }
+
+        if (showCharts) {
+            PerformanceChartsSection(
+                samples = samples,
+                globalRamPercent = snap.ramPercent,
+                globalUsedRamMb = snap.usedRamMb,
+                totalRamMb = snap.totalRamMb
+            )
+        }
+
+        Text(
+            text = "Consommation par processus / application",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+
+        processes.forEach { proc ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "${proc.name} (PID ${proc.pid}) • ${if (proc.isSystem) "Système" else "App"}",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "RAM : ${proc.ramMb} Mo • CPU : ${"%.1f".format(proc.cpuPercent)} %",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Batterie : ~${proc.batteryMa} mA • Réseau : ${"%.1f".format(proc.netMb)} Mo",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
         }
     }
 }
@@ -92,6 +198,8 @@ private fun StressAndCurvesTab() {
     var currentAvailMb by remember { mutableLongStateOf(0L) }
     var samples by remember { mutableStateOf<List<TelemetrySample>>(emptyList()) }
 
+    val snap = ResourceMonitor.readSnapshot(context)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -100,12 +208,12 @@ private fun StressAndCurvesTab() {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "NovaMark Omega",
+            text = "NovaMark Omega — Stress RAM",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) • RAM : ${totalRamMb} Mo • Plafond 90 % : ${maxRamMb} Mo",
+            text = "RAM globale : ${snap.usedRamMb} / ${snap.totalRamMb} Mo (${snap.ramPercent.toInt()} %) • Cible 90 % : ${maxRamMb} Mo",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -124,7 +232,7 @@ private fun StressAndCurvesTab() {
                     job = scope.launch {
                         runProtectedStressWithTelemetry(
                             context = context,
-                            blockSizeMb = 64,
+                            blockSizeMb = 32,
                             ramRatio = 0.9,
                             onSample = { sample, _, _ ->
                                 currentAllocatedMb = sample.ramAllocatedMb
@@ -157,7 +265,7 @@ private fun StressAndCurvesTab() {
                 },
                 modifier = Modifier.weight(1f)
             ) {
-                Text("ARRÊTER")
+                Text("STOP TEST")
             }
         }
 
@@ -166,152 +274,18 @@ private fun StressAndCurvesTab() {
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text("RAM allouée : $currentAllocatedMb / $maxRamMb Mo", fontWeight = FontWeight.SemiBold)
+                Text("RAM allouée par le test : $currentAllocatedMb / $maxRamMb Mo", fontWeight = FontWeight.SemiBold)
                 Text("RAM disponible système : $currentAvailMb Mo")
             }
         }
 
         if (isRunning) {
-            PerformanceChartsSection(samples = samples)
-        }
-    }
-}
-
-@Composable
-private fun TaskManagerTab() {
-    val context = LocalContext.current
-
-    val initialTasks = remember {
-        val pm = context.packageManager
-        val installedUserApps = pm.getInstalledApplications(0)
-            .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 && it.packageName != context.packageName }
-            .take(12)
-            .mapIndexed { idx, appInfo ->
-                val label = pm.getApplicationLabel(appInfo).toString()
-                ManagedTask(
-                    id = 100 + idx,
-                    name = label,
-                    packageName = appInfo.packageName,
-                    pid = 2500 + (idx * 137),
-                    isSystem = false,
-                    ramMb = 95 + ((idx * 37) % 240),
-                    cpuPercent = 3 + ((idx * 5) % 22)
-                )
-            }
-
-        listOf(
-            ManagedTask(1, "system_server", null, 412, isSystem = true, ramMb = 420, cpuPercent = 14),
-            ManagedTask(2, "surfaceflinger", null, 528, isSystem = true, ramMb = 195, cpuPercent = 9),
-            ManagedTask(3, "thermal.daemon", null, 690, isSystem = true, ramMb = 84, cpuPercent = 4)
-        ) + installedUserApps
-    }
-
-    var tasks by remember { mutableStateOf(initialTasks) }
-
-    val activeRamMb = tasks.filter { it.active }.sumOf { it.ramMb }
-    val activeCpu = tasks.filter { it.active }.sumOf { it.cpuPercent }.coerceAtMost(100)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = "Gestionnaire de tâches",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "Charge active : $activeCpu % CPU • $activeRamMb Mo RAM",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = "Note : Android limite la fermeture forcée des processus système et des apps protégées sans root/ADB.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        OutlinedButton(
-            onClick = {
-                tasks = tasks.map { it.copy(active = true, lastActionStatus = "Marquée active") }
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("TOUT RESTAURER")
-        }
-
-        tasks.forEach { task ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${task.name} (PID ${task.pid})",
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (task.isSystem) "Système • ${task.ramMb} Mo • ${task.cpuPercent}%"
-                            else "${task.packageName ?: "App"} • ${task.ramMb} Mo",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (task.lastActionStatus != null) {
-                            Text(
-                                text = task.lastActionStatus,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-
-                    if (task.active) {
-                        Button(
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error
-                            ),
-                            onClick = {
-                                val statusMsg = if (task.packageName != null) {
-                                    val ok = ProcessKiller.killBackgroundPackage(context, task.packageName)
-                                    if (ok) "Signal arrière-plan envoyé" else "Bloqué par Android"
-                                } else {
-                                    "Simulé (protégé noyau)"
-                                }
-                                tasks = tasks.map {
-                                    if (it.id == task.id) {
-                                        it.copy(active = false, lastActionStatus = statusMsg)
-                                    } else {
-                                        it
-                                    }
-                                }
-                            }
-                        ) {
-                            Text("TERMINER")
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = {
-                                tasks = tasks.map {
-                                    if (it.id == task.id) {
-                                        it.copy(active = true, lastActionStatus = "Réactivée")
-                                    } else {
-                                        it
-                                    }
-                                }
-                            }
-                        ) {
-                            Text("RELANCER")
-                        }
-                    }
-                }
-            }
+            PerformanceChartsSection(
+                samples = samples,
+                globalRamPercent = snap.ramPercent,
+                globalUsedRamMb = snap.usedRamMb,
+                totalRamMb = snap.totalRamMb
+            )
         }
     }
 }
@@ -361,9 +335,9 @@ private fun BenchmarkLeaderboardTab() {
                             }
                             liveSamples = liveSamples + TelemetrySample(
                                 elapsedSec = step,
-                                cpuUsagePercent = (65f + (step * 5f)).coerceAtMost(100f),
+                                cpuUsagePercent = 0f,
                                 cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz(),
-                                tempCelsius = 36f + step.toFloat(),
+                                tempCelsius = 0f,
                                 ramAllocatedMb = (step * 48L),
                                 ramAvailMb = 1024L
                             )
