@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Process
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -78,7 +79,7 @@ object HardwareTelemetryReader {
         }
     }
 
-    fun burnCpuBriefly(iterations: Int = 250_000): Double {
+    fun burnCpuBriefly(iterations: Int = 350_000): Double {
         var acc = 0.0
         for (i in 1..iterations) {
             acc += sin(i.toDouble()) * sin(i * 0.5)
@@ -91,11 +92,14 @@ suspend fun runProtectedStressWithTelemetry(
     context: Context,
     blockSizeMb: Int = 64,
     ramRatio: Double = 0.9,
-    minFreeRamMb: Long = 512L,
-    maxTempCelsius: Float = 45.0f,
     onSample: suspend (sample: TelemetrySample, maxRamMb: Long, totalRamMb: Long) -> Unit,
     onFinished: suspend (result: StressRunResult) -> Unit
 ) = withContext(Dispatchers.Default) {
+    try {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE)
+    } catch (_: Exception) {
+    }
+
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     val memInfo = ActivityManager.MemoryInfo()
     val chunks = mutableListOf<ByteArray>()
@@ -107,12 +111,35 @@ suspend fun runProtectedStressWithTelemetry(
 
     var allocatedMb = 0L
     var elapsedSec = 0
-    var stoppedAuto = false
-    var stopReason = "Arrêt manuel par l'utilisateur"
+    val stopReason = "Arrêt manuel par l'utilisateur"
 
     try {
         while (coroutineContext.isActive) {
             HardwareTelemetryReader.burnCpuBriefly()
+
+            if (allocatedMb < maxRamMb) {
+                val stepMb = minOf(blockSizeMb.toLong(), maxRamMb - allocatedMb).toInt()
+                if (stepMb > 0) {
+                    try {
+                        val block = ByteArray(stepMb * 1024 * 1024)
+                        var idx = 0
+                        while (idx < block.size) {
+                            block[idx] = (idx and 0xFF).toByte()
+                            idx += 4096
+                        }
+                        chunks.add(block)
+                        allocatedMb += stepMb
+                    } catch (_: OutOfMemoryError) {
+                        // Relâche un bloc et continue sans couper le test
+                        if (chunks.isNotEmpty()) {
+                            val removed = chunks.removeLastOrNull()
+                            if (removed != null) {
+                                allocatedMb = (allocatedMb - (removed.size / (1024 * 1024))).coerceAtLeast(0L)
+                            }
+                        }
+                    }
+                }
+            }
 
             am.getMemoryInfo(memInfo)
             val availMb = memInfo.availMem / (1024 * 1024)
@@ -131,49 +158,15 @@ suspend fun runProtectedStressWithTelemetry(
             samples.add(sample)
             onSample(sample, maxRamMb, totalRamMb)
 
-            if (memInfo.lowMemory) {
-                stoppedAuto = true
-                stopReason = "Saturation mémoire détectée (lowMemory actif)"
-                break
-            }
-            if (availMb < minFreeRamMb) {
-                stoppedAuto = true
-                stopReason = "RAM libre critique (${availMb} Mo < ${minFreeRamMb} Mo)"
-                break
-            }
-            if (tempC > 0f && tempC >= maxTempCelsius) {
-                stoppedAuto = true
-                stopReason = "Température limite atteinte (${tempC} °C >= ${maxTempCelsius} °C)"
-                break
-            }
-
-            if (allocatedMb < maxRamMb) {
-                val stepMb = minOf(blockSizeMb.toLong(), maxRamMb - allocatedMb).toInt()
-                if (stepMb > 0) {
-                    val block = ByteArray(stepMb * 1024 * 1024)
-                    var idx = 0
-                    while (idx < block.size) {
-                        block[idx] = (idx and 0xFF).toByte()
-                        idx += 4096
-                    }
-                    chunks.add(block)
-                    allocatedMb += stepMb
-                }
-            }
-
             elapsedSec += 1
             delay(1000L)
         }
-    } catch (_: OutOfMemoryError) {
-        stoppedAuto = true
-        stopReason = "Saturation mémoire (OutOfMemoryError intercepté)"
-        if (chunks.isNotEmpty()) chunks.removeLastOrNull()
     } finally {
         chunks.clear()
         withContext(Dispatchers.Main) {
             onFinished(
                 StressRunResult(
-                    stoppedAutomatically = stoppedAuto,
+                    stoppedAutomatically = false,
                     stopReason = stopReason,
                     samples = samples.toList()
                 )
