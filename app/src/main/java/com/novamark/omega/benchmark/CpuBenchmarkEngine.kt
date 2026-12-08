@@ -82,10 +82,10 @@ class CpuBenchmarkEngine(private val context: Context) {
         activeRamMb.set(0L)
 
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
-        val workerCount = (cores * 2).coerceIn(4, 32)
+        val workerCount = (cores * 2).coerceIn(4, 16)
         val startNano = System.nanoTime()
         val startMs = SystemClock.elapsedRealtime()
-        var maxTemp: Float? = HardwareScanner.readBestTemperature(context).first
+        var maxTemp: Float? = runCatching { HardwareScanner.readBestTemperature(context).first }.getOrNull()
         var lastSampleOps = 0L
         var lastSampleTime = startMs
         var currentMops = 0.0
@@ -94,20 +94,20 @@ class CpuBenchmarkEngine(private val context: Context) {
             launch {
                 var x = 1.137 + workerIndex * 0.19
                 var y = 2.718 - workerIndex * 0.11
-                val batchSize = (260_000 * scenario.intensityMultiplier).toInt().coerceAtLeast(100_000)
+                val batchSize = (180_000 * scenario.intensityMultiplier).toInt().coerceAtLeast(80_000)
 
-                // Buffer RAM alloué par worker pour saturer la bande passante mémoire et les caches
-                val intsPerBuffer = 4_194_304 // 16 Mo par buffer
+                // 2 x 2 Mo = 4 Mo par thread pour éviter l'OutOfMemoryError tout en brassant la RAM
+                val intsPerBuffer = 524_288
                 val memA = IntArray(intsPerBuffer) { idx -> (idx * 1103515245 + 12345 + workerIndex) }
                 val memB = IntArray(intsPerBuffer) { idx -> (idx * 1664525 + 1013904223 - workerIndex) }
-                activeRamMb.addAndGet(32L)
+                activeRamMb.addAndGet(4L)
 
                 var sinkGuard = 0
                 try {
                     while (isActive && running.get()) {
                         var localSum = 0.0
                         val stride = 7
-                        var memIdx = (workerIndex * 997) % intsPerBuffer
+                        var memIdx = (workerIndex * 997) and (intsPerBuffer - 1)
 
                         for (i in 0 until batchSize) {
                             x = sin(x * 1.013 + i * 0.0031) * cos(y * 0.987 + i * 0.0053) + sqrt(abs(x * y) + 1.414)
@@ -135,17 +135,17 @@ class CpuBenchmarkEngine(private val context: Context) {
                     }
                 } finally {
                     if (sinkGuard < 0) println(memA.size + memB.size)
-                    activeRamMb.addAndGet(-32L)
+                    activeRamMb.addAndGet(-4L)
                 }
             }
         }
 
         val monitorJob = launch {
             while (isActive && running.get()) {
-                delay(200L)
+                delay(250L)
                 val nowMs = SystemClock.elapsedRealtime()
                 val elapsedMs = (nowMs - startMs).coerceAtLeast(0L)
-                val tempVal: Float? = HardwareScanner.readBestTemperature(context).first
+                val tempVal: Float? = runCatching { HardwareScanner.readBestTemperature(context).first }.getOrNull()
                 if (tempVal != null) {
                     maxTemp = maxTemp?.let { prev -> if (tempVal > prev) tempVal else prev } ?: tempVal
                     if (tempVal >= THERMAL_CUT_CELSIUS) {
@@ -217,7 +217,7 @@ class CpuBenchmarkEngine(private val context: Context) {
             manualStop.get() -> "Arrêté proprement"
             else -> "Terminé"
         }
-        val endTemp: Float? = HardwareScanner.readBestTemperature(context).first
+        val endTemp: Float? = runCatching { HardwareScanner.readBestTemperature(context).first }.getOrNull()
 
         withContext(NonCancellable + Dispatchers.Main) {
             onLiveUpdate(
