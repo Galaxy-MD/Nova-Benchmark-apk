@@ -114,14 +114,57 @@ object HardwareTelemetryReader {
         return 0f
     }
 
-    fun readTempCelsius(context: Context): Float {
-        return try {
-            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            val deciCelsius = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
-            if (deciCelsius > 0) deciCelsius / 10f else 0f
-        } catch (_: Exception) {
-            0f
+    fun readCpuTempCelsius(): Float {
+        val cpuKeywords = listOf(
+            "cpu", "soc", "ap", "cluster", "big", "little",
+            "tsens", "a55", "a76", "a78", "x1", "x2", "x3", "x4"
+        )
+
+        for (zoneIdx in 0..31) {
+            val baseDir = File("/sys/class/thermal/thermal_zone$zoneIdx")
+            val tempFile = File(baseDir, "temp")
+            val typeFile = File(baseDir, "type")
+            try {
+                if (!tempFile.exists() || !tempFile.canRead()) continue
+                val zoneType = if (typeFile.exists() && typeFile.canRead()) {
+                    typeFile.readText().trim().lowercase()
+                } else {
+                    ""
+                }
+                if (cpuKeywords.none { zoneType.contains(it) }) continue
+
+                val raw = tempFile.readText().trim().toFloatOrNull() ?: continue
+                val tempC = when {
+                    raw > 1000f -> raw / 1000f
+                    raw > 120f -> raw / 10f
+                    else -> raw
+                }
+                if (tempC in 15f..115f) {
+                    return tempC
+                }
+            } catch (_: Exception) {
+            }
         }
+        return 0f
+    }
+
+    fun readTempCelsius(context: Context): Float {
+        val cpuTemp = readCpuTempCelsius()
+        if (cpuTemp > 0f) return cpuTemp
+
+        try {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val deciCelsius = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+            if (deciCelsius != Int.MIN_VALUE && deciCelsius > 0) {
+                val tempC = deciCelsius / 10f
+                if (tempC in 5f..80f) {
+                    return tempC
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return 0f
     }
 
     fun burnCpuBriefly(iterations: Int = 250_000): Double {
@@ -191,7 +234,7 @@ suspend fun runProtectedStressWithTelemetry(
                 elapsedSec = elapsedSec,
                 cpuUsagePercent = HardwareTelemetryReader.readEffectiveCpuPercent(),
                 cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz(),
-                tempCelsius = HardwareTelemetryReader.readTempCelsius(context),
+                tempCelsius = HardwareTelemetryReader.readCpuTempCelsius(),
                 ramAllocatedMb = allocatedMb,
                 ramAvailMb = updatedAvailMb
             )
