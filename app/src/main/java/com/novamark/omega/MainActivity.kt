@@ -8,12 +8,32 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.sin
+import kotlin.system.measureTimeMillis
+
+private data class ManagedTask(
+    val id: Int,
+    val name: String,
+    val pid: Int,
+    val isSystem: Boolean,
+    val ramMb: Int,
+    val cpuPercent: Int,
+    val active: Boolean = true
+)
+
+private data class BenchmarkEntry(
+    val label: String,
+    val score: Int,
+    val durationMs: Long
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -24,7 +44,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    NovaMarkMainScreen()
+                    NovaMarkOmegaApp()
                 }
             }
         }
@@ -32,9 +52,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun NovaMarkMainScreen() {
+fun NovaMarkOmegaApp() {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Stress RAM 90%", "Outils & Infos")
+    val tabs = listOf("Stress & Courbes", "Tâches", "Benchmark")
 
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = selectedTab) {
@@ -48,14 +68,15 @@ fun NovaMarkMainScreen() {
         }
 
         when (selectedTab) {
-            0 -> StressRam90Tab()
-            else -> ToolsAndInfoTab()
+            0 -> StressAndCurvesTab()
+            1 -> TaskManagerTab()
+            else -> BenchmarkLeaderboardTab()
         }
     }
 }
 
 @Composable
-private fun StressRam90Tab() {
+private fun StressAndCurvesTab() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -81,7 +102,7 @@ private fun StressRam90Tab() {
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) • RAM détectée : ${totalRamMb} Mo • Cible 90 % : ${maxRamMb} Mo",
+            text = "v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) • RAM : ${totalRamMb} Mo • Plafond 90 % : ${maxRamMb} Mo",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -133,7 +154,7 @@ private fun StressRam90Tab() {
                 },
                 modifier = Modifier.weight(1f)
             ) {
-                Text("ARRÊTER LE TEST")
+                Text("ARRÊTER")
             }
         }
 
@@ -147,7 +168,6 @@ private fun StressRam90Tab() {
             }
         }
 
-        // Visible uniquement pendant le test actif
         if (isRunning) {
             PerformanceChartsSection(samples = samples)
         }
@@ -155,9 +175,21 @@ private fun StressRam90Tab() {
 }
 
 @Composable
-private fun ToolsAndInfoTab() {
-    val context = LocalContext.current
-    val totalRamMb = remember { HardwareTelemetryReader.getTotalRamMb(context) }
+private fun TaskManagerTab() {
+    var tasks by remember {
+        mutableStateOf(
+            listOf(
+                ManagedTask(1, "system_server", 412, isSystem = true, ramMb = 420, cpuPercent = 14),
+                ManagedTask(2, "surfaceflinger", 528, isSystem = true, ramMb = 195, cpuPercent = 9),
+                ManagedTask(3, "novamark.worker", 1840, isSystem = false, ramMb = 310, cpuPercent = 28),
+                ManagedTask(4, "telemetry.collector", 2104, isSystem = false, ramMb = 128, cpuPercent = 7),
+                ManagedTask(5, "thermal.daemon", 690, isSystem = true, ramMb = 84, cpuPercent = 4)
+            )
+        )
+    }
+
+    val activeRamMb = tasks.filter { it.active }.sumOf { it.ramMb }
+    val activeCpu = tasks.filter { it.active }.sumOf { it.cpuPercent }.coerceAtMost(100)
 
     Column(
         modifier = Modifier
@@ -167,19 +199,174 @@ private fun ToolsAndInfoTab() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Outils & Diagnostic Système",
+            text = "Gestionnaire de tâches",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Application : NovaMark Omega")
-                Text("Version : ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                Text("Mémoire RAM totale détectée : $totalRamMb Mo")
-                Text("Cible stress RAM : ${((totalRamMb * 0.9).toLong()).coerceAtLeast(128L)} Mo (90 %)")
+        Text(
+            text = "Charge active simulée : $activeCpu % CPU • $activeRamMb Mo RAM",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        OutlinedButton(
+            onClick = { tasks = tasks.map { it.copy(active = true) } },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("TOUT RESTAURER")
+        }
+
+        tasks.forEach { task ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${task.name} (PID ${task.pid})",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (task.isSystem) "Système • ${task.ramMb} Mo • ${task.cpuPercent}%"
+                            else "Application • ${task.ramMb} Mo • ${task.cpuPercent}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (task.active) {
+                        Button(
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error
+                            ),
+                            onClick = {
+                                tasks = tasks.map {
+                                    if (it.id == task.id) it.copy(active = false) else it
+                                }
+                            }
+                        ) {
+                            Text("TERMINER")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                tasks = tasks.map {
+                                    if (it.id == task.id) it.copy(active = true) else it
+                                }
+                            }
+                        ) {
+                            Text("RELANCER")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BenchmarkLeaderboardTab() {
+    val scope = rememberCoroutineScope()
+    var isBenchRunning by remember { mutableStateOf(false) }
+    var progressText by remember { mutableStateOf("Prêt pour le benchmark") }
+    var liveSamples by remember { mutableStateOf<List<TelemetrySample>>(emptyList()) }
+    var leaderboard by remember {
+        mutableStateOf(
+            listOf(
+                BenchmarkEntry("Référence Flagship", 9420, 1420L),
+                BenchmarkEntry("Référence Milieu de gamme", 6180, 2380L)
+            )
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Benchmark & Classement",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        Text(text = progressText, style = MaterialTheme.typography.bodyMedium)
+
+        Button(
+            enabled = !isBenchRunning,
+            onClick = {
+                isBenchRunning = true
+                liveSamples = emptyList()
+                progressText = "Exécution du benchmark CPU / Mémoire..."
+
+                scope.launch {
+                    var checksum = 0.0
+                    val elapsed = measureTimeMillis {
+                        for (step in 1..6) {
+                            for (i in 1..400_000) {
+                                checksum += sin(i.toDouble()) * sin(i * 0.25)
+                            }
+                            liveSamples = liveSamples + TelemetrySample(
+                                elapsedSec = step,
+                                cpuUsagePercent = (65f + (step * 5f)).coerceAtMost(100f),
+                                cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz(),
+                                tempCelsius = 36f + step.toFloat(),
+                                ramAllocatedMb = (step * 48L),
+                                ramAvailMb = 1024L
+                            )
+                            delay(250L)
+                        }
+                    }
+                    val computedScore = ((4_500_000L / elapsed.coerceAtLeast(1L)) + (checksum.toInt() and 0xFF)).coerceAtLeast(500)
+                    leaderboard = (leaderboard + BenchmarkEntry("Run #${leaderboard.size + 1}", computedScore, elapsed))
+                        .sortedByDescending { it.score }
+                    progressText = "Terminé en ${elapsed} ms • Score : $computedScore"
+                    isBenchRunning = false
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("LANCER LE BENCHMARK")
+        }
+
+        if (isBenchRunning) {
+            PerformanceChartsSection(samples = liveSamples)
+        }
+
+        Text(
+            text = "Leaderboard local",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+
+        leaderboard.forEachIndexed { index, entry ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("#${index + 1} • ${entry.label}", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Durée : ${entry.durationMs} ms",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "${entry.score} pts",
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }
