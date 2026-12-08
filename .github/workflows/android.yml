@@ -1,0 +1,53 @@
+name: Build & Release Debug APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read version.properties
+        id: ver
+        run: |
+          set -a
+          source version.properties
+          set +a
+          echo "name=${VERSION_NAME:-1.0.0}" >> "$GITHUB_OUTPUT"
+          echo "code=${VERSION_CODE:-1}" >> "$GITHUB_OUTPUT"
+          echo "notes=${RELEASE_NOTES:-Build automatique}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+          cache: "gradle"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug -Pandroid.useAndroidX=true -PversionCode=${{ steps.ver.outputs.code }} -PversionName=${{ steps.ver.outputs.name }}
+
+      - name: Publish APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.name }}
+          name: NovaMark Omega v${{ steps.ver.outputs.name }} (#${{ steps.ver.outputs.code }})
+          body: |
+            ${{ steps.ver.outputs.notes }}
+
+            - **Version Code :** `${{ steps.ver.outputs.code }}`
+            - **Commit :** `${{ github.sha }}`
+          files: app/build/outputs/apk/debug/app-debug.apk
+          make_latest: true
