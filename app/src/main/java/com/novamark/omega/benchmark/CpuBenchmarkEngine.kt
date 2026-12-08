@@ -1,1 +1,208 @@
+package com.novamark.omega.benchmark
 
+import android.content.Context
+import android.os.SystemClock
+import com.novamark.omega.hardware.HardwareScanner
+import kotlinx.coroutines.*
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+enum class CpuScenario(
+    val label: String,
+    val durationMs: Long,
+    val intensityMultiplier: Double
+) {
+    VORTEX("Vortex Strike", 12_000L, 1.0),
+    ABYSSAL("Abyssal Core", 20_000L, 1.5),
+    OMEGA("Omega Overkill", 30_000L, 2.2)
+}
+
+data class CpuBenchmarkLiveState(
+    val isRunning: Boolean = false,
+    val progressPct: Int = 0,
+    val elapsedSec: Float = 0f,
+    val totalOps: Long = 0L,
+    val mopsPerSec: Double = 0.0,
+    val tempC: Float? = null,
+    val maxTempC: Float? = null,
+    val activeWorkers: Int = 0,
+    val statusText: String = "Prêt"
+)
+
+data class CpuBenchmarkResult(
+    val scenarioName: String,
+    val score: Int,
+    val totalOps: Long,
+    val avgMopsPerSec: Double,
+    val durationSec: Float,
+    val maxTempC: Float?,
+    val stoppedByThermalCut: Boolean,
+    val stoppedManually: Boolean
+)
+
+class CpuBenchmarkEngine(private val context: Context) {
+
+    companion object {
+        const val THERMAL_CUT_CELSIUS = 70.0f
+        const val THERMAL_WARN_CELSIUS = 60.0f
+    }
+
+    private val running = AtomicBoolean(false)
+    private val manualStop = AtomicBoolean(false)
+    private val thermalCut = AtomicBoolean(false)
+    private val totalOpsCounter = AtomicLong(0L)
+
+    suspend fun runBenchmark(
+        scenario: CpuScenario,
+        onLiveUpdate: (CpuBenchmarkLiveState) -> Unit
+    ): CpuBenchmarkResult = withContext(Dispatchers.Default) {
+        if (running.getAndSet(true)) {
+            error("Un benchmark CPU est déjà en cours")
+        }
+
+        manualStop.set(false)
+        thermalCut.set(false)
+        totalOpsCounter.set(0L)
+
+        val workerCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+        val startNano = System.nanoTime()
+        val startMs = SystemClock.elapsedRealtime()
+        var maxTemp: Float? = HardwareScanner.getBatteryTempC(context)
+        var lastSampleOps = 0L
+        var lastSampleTime = startMs
+        var currentMops = 0.0
+
+        val workerJobs = List(workerCount) { workerIndex ->
+            launch {
+                var x = 1.137 + workerIndex * 0.19
+                var y = 2.718 - workerIndex * 0.11
+                val batchSize = (40_000 * scenario.intensityMultiplier).toInt().coerceAtLeast(10_000)
+
+                while (isActive && running.get()) {
+                    var localSum = 0.0
+                    for (i in 0 until batchSize) {
+                        x = ((sin(x * 1.013 + i * 0.0031) * cos(y * 0.987 + i * 0.0053) +
+                            sqrt(abs(x * y) + 1.414)) % 131.0)
+                        y = ((cos(x * 0.77 + i * 0.0023) * sin(y * 1.19 + i * 0.0041) + 0.5) % 97.0)
+                        localSum += x + y
+                    }
+                    if (localSum == -123456.789) {
+                        x = 1.0
+                    }
+                    totalOpsCounter.addAndGet(batchSize.toLong() * 2L)
+                    yield()
+                }
+            }
+        }
+
+        val monitorJob = launch {
+            while (isActive && running.get()) {
+                delay(250L)
+                val nowMs = SystemClock.elapsedRealtime()
+                val elapsedMs = (nowMs - startMs).coerceAtLeast(0L)
+                val temp = HardwareScanner.getBatteryTempC(context)
+                if (temp != null) {
+                    maxTemp = if (maxTemp == null) temp else maxOf(maxTemp!!, temp)
+                    if (temp >= THERMAL_CUT_CELSIUS) {
+                        thermalCut.set(true)
+                        running.set(false)
+                    }
+                }
+
+                val currentOps = totalOpsCounter.get()
+                val dtSec = ((nowMs - lastSampleTime).coerceAtLeast(50L)) / 1000.0
+                val deltaOps = (currentOps - lastSampleOps).coerceAtLeast(0L)
+                currentMops = Math.round(((deltaOps / dtSec) / 1_000_000.0) * 10.0) / 10.0
+                lastSampleOps = currentOps
+                lastSampleTime = nowMs
+
+                val pct = ((elapsedMs.toDouble() / scenario.durationMs.toDouble()) * 100.0)
+                    .toInt()
+                    .coerceIn(0, 100)
+
+                val statusMsg = when {
+                    thermalCut.get() -> "Coupure sécurité (${String.format("%.1f", temp ?: THERMAL_CUT_CELSIUS)}°C >= 70°C)"
+                    temp != null && temp >= THERMAL_WARN_CELSIUS -> "Alerte chaleur (${String.format("%.1f", temp)}°C)"
+                    else -> "Charge multi-cœur ($workerCount threads)"
+                }
+
+                withContext(Dispatchers.Main) {
+                    onLiveUpdate(
+                        CpuBenchmarkLiveState(
+                            isRunning = running.get(),
+                            progressPct = pct,
+                            elapsedSec = Math.round((elapsedMs / 1000f) * 10f) / 10f,
+                            totalOps = currentOps,
+                            mopsPerSec = currentMops,
+                            tempC = temp,
+                            maxTempC = maxTemp,
+                            activeWorkers = workerCount,
+                            statusText = statusMsg
+                        )
+                    )
+                }
+
+                if (elapsedMs >= scenario.durationMs) {
+                    running.set(false)
+                }
+            }
+        }
+
+        try {
+            monitorJob.join()
+        } finally {
+            running.set(false)
+            workerJobs.forEach { it.cancel() }
+            workerJobs.joinAll()
+        }
+
+        val totalElapsedSec = ((System.nanoTime() - startNano).coerceAtLeast(1_000_000L)) / 1_000_000_000.0
+        val finalOps = totalOpsCounter.get()
+        val avgMops = Math.round(((finalOps / totalElapsedSec) / 1_000_000.0) * 10.0) / 10.0
+        val computedScore = ((finalOps / 1_000_000.0) * 120.0 * scenario.intensityMultiplier)
+            .toInt()
+            .coerceAtLeast(100)
+
+        val finalStatus = when {
+            thermalCut.get() -> "Arrêté : température >= 70.0°C"
+            manualStop.get() -> "Arrêté manuellement (score conservé)"
+            else -> "Terminé"
+        }
+
+        withContext(Dispatchers.Main) {
+            onLiveUpdate(
+                CpuBenchmarkLiveState(
+                    isRunning = false,
+                    progressPct = 100,
+                    elapsedSec = Math.round(totalElapsedSec.toFloat() * 10f) / 10f,
+                    totalOps = finalOps,
+                    mopsPerSec = 0.0,
+                    tempC = HardwareScanner.getBatteryTempC(context),
+                    maxTempC = maxTemp,
+                    activeWorkers = 0,
+                    statusText = finalStatus
+                )
+            )
+        }
+
+        CpuBenchmarkResult(
+            scenarioName = scenario.label,
+            score = computedScore,
+            totalOps = finalOps,
+            avgMopsPerSec = avgMops,
+            durationSec = Math.round(totalElapsedSec.toFloat() * 10f) / 10f,
+            maxTempC = maxTemp,
+            stoppedByThermalCut = thermalCut.get(),
+            stoppedManually = manualStop.get()
+        )
+    }
+
+    fun stop() {
+        manualStop.set(true)
+        running.set(false)
+    }
+}
