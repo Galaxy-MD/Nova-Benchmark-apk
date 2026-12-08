@@ -32,10 +32,14 @@ object HardwareTelemetryReader {
     private var prevIdle: Long = 0L
 
     fun getTotalRamMb(context: Context): Long {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(info)
-        return info.totalMem / (1024L * 1024L)
+        return try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            (info.totalMem / (1024L * 1024L)).coerceAtLeast(1L)
+        } catch (_: Exception) {
+            1024L
+        }
     }
 
     fun readCpuUsagePercent(): Float {
@@ -43,12 +47,13 @@ object HardwareTelemetryReader {
             val line = File("/proc/stat").useLines { it.firstOrNull() } ?: return 0f
             val parts = line.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
             if (parts.size < 4) return 0f
-            val idle = parts[3] + (parts.getOrElse(4) { 0L })
+            val idle = parts[3] + parts.getOrElse(4) { 0L }
             val total = parts.sum()
-            val diffTotal = (total - prevTotal).coerceAtLeast(1L)
-            val diffIdle = (idle - prevIdle).coerceAtLeast(0L)
+            val diffTotal = total - prevTotal
+            val diffIdle = idle - prevIdle
             prevTotal = total
             prevIdle = idle
+            if (diffTotal <= 0L) return 0f
             (((diffTotal - diffIdle).toFloat() / diffTotal.toFloat()) * 100f).coerceIn(0f, 100f)
         } catch (_: Exception) {
             0f
@@ -56,15 +61,21 @@ object HardwareTelemetryReader {
     }
 
     fun readCpuFreqMhz(): Float {
-        return try {
-            val khz = File("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
-                .readText()
-                .trim()
-                .toFloatOrNull() ?: return 0f
-            khz / 1000f
-        } catch (_: Exception) {
-            0f
+        for (cpuIdx in 0..7) {
+            val path = "/sys/devices/system/cpu/cpu$cpuIdx/cpufreq/scaling_cur_freq"
+            try {
+                val file = File(path)
+                if (file.exists() && file.canRead()) {
+                    val khz = file.readText().trim().toFloatOrNull()
+                    if (khz != null && khz > 0f) {
+                        return khz / 1000f
+                    }
+                }
+            } catch (_: Exception) {
+                // Essaie le cœur suivant si l'accès est refusé
+            }
         }
+        return 0f
     }
 
     fun readTempCelsius(context: Context): Float {
@@ -77,7 +88,7 @@ object HardwareTelemetryReader {
         }
     }
 
-    fun burnCpuBriefly(iterations: Int = 350_000): Double {
+    fun burnCpuBriefly(iterations: Int = 250_000): Double {
         var acc = 0.0
         for (i in 1..iterations) {
             acc += sin(i.toDouble()) * sin(i * 0.5)
@@ -88,7 +99,7 @@ object HardwareTelemetryReader {
 
 suspend fun runProtectedStressWithTelemetry(
     context: Context,
-    blockSizeMb: Int = 64,
+    blockSizeMb: Int = 32,
     ramRatio: Double = 0.9,
     onSample: suspend (sample: TelemetrySample, maxRamMb: Long, totalRamMb: Long) -> Unit,
     onFinished: suspend (result: StressRunResult) -> Unit
@@ -99,18 +110,25 @@ suspend fun runProtectedStressWithTelemetry(
     val samples = ArrayList<TelemetrySample>()
 
     am.getMemoryInfo(memInfo)
-    val totalRamMb = memInfo.totalMem / (1024L * 1024L)
-    val maxRamMb = ((totalRamMb * ramRatio).toLong()).coerceAtLeast(128L)
+    val totalRamMb = (memInfo.totalMem / (1024L * 1024L)).coerceAtLeast(1L)
+    val maxRamMb = ((totalRamMb * ramRatio).toLong()).coerceAtLeast(64L)
 
     var allocatedMb = 0L
     var elapsedSec = 0
+    var stopReason = "Arrêt manuel par l'utilisateur"
+    var stoppedAuto = false
 
     try {
         while (isActive) {
             HardwareTelemetryReader.burnCpuBriefly()
+            am.getMemoryInfo(memInfo)
+            val availMb = memInfo.availMem / (1024L * 1024L)
 
-            if (allocatedMb < maxRamMb) {
-                val stepMb = minOf(blockSizeMb.toLong(), maxRamMb - allocatedMb).toInt()
+            // Garde une marge de sécurité pour éviter que le système ne tue l'appli
+            val safeTargetMb = minOf(maxRamMb, (allocatedMb + (availMb * 0.6).toLong()).coerceAtLeast(allocatedMb))
+
+            if (allocatedMb < safeTargetMb && !memInfo.lowMemory) {
+                val stepMb = minOf(blockSizeMb.toLong(), safeTargetMb - allocatedMb).toInt()
                 if (stepMb > 0) {
                     try {
                         val block = ByteArray(stepMb * 1024 * 1024)
@@ -126,23 +144,21 @@ suspend fun runProtectedStressWithTelemetry(
                             val removed = chunks.removeAt(chunks.lastIndex)
                             allocatedMb = (allocatedMb - (removed.size / (1024L * 1024L))).coerceAtLeast(0L)
                         }
+                        stopReason = "Limite mémoire atteinte (sécurisé)"
+                        stoppedAuto = true
                     }
                 }
             }
 
             am.getMemoryInfo(memInfo)
-            val availMb = memInfo.availMem / (1024L * 1024L)
-            val cpuUsage = HardwareTelemetryReader.readCpuUsagePercent()
-            val cpuFreq = HardwareTelemetryReader.readCpuFreqMhz()
-            val tempC = HardwareTelemetryReader.readTempCelsius(context)
-
+            val updatedAvailMb = memInfo.availMem / (1024L * 1024L)
             val sample = TelemetrySample(
                 elapsedSec = elapsedSec,
-                cpuUsagePercent = cpuUsage,
-                cpuFreqMhz = cpuFreq,
-                tempCelsius = tempC,
+                cpuUsagePercent = HardwareTelemetryReader.readCpuUsagePercent(),
+                cpuFreqMhz = HardwareTelemetryReader.readCpuFreqMhz(),
+                tempCelsius = HardwareTelemetryReader.readTempCelsius(context),
                 ramAllocatedMb = allocatedMb,
-                ramAvailMb = availMb
+                ramAvailMb = updatedAvailMb
             )
             samples.add(sample)
             onSample(sample, maxRamMb, totalRamMb)
@@ -155,8 +171,8 @@ suspend fun runProtectedStressWithTelemetry(
         withContext(Dispatchers.Main) {
             onFinished(
                 StressRunResult(
-                    stoppedAutomatically = false,
-                    stopReason = "Arrêt manuel par l'utilisateur",
+                    stoppedAutomatically = stoppedAuto,
+                    stopReason = stopReason,
                     samples = samples.toList()
                 )
             )
