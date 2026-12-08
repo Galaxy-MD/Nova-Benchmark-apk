@@ -36,7 +36,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build Debug APK
-        run: gradle assembleDebug -Pandroid.useAndroidX=true -PversionCode=${{ steps.ver.outputs.code }} -PversionName=${{ steps.ver.outputs.name }}
+        run: |
+          gradle assembleDebug \
+            -Pandroid.useAndroidX=true \
+            -PversionCode="${{ steps.ver.outputs.code }}" \
+            -PversionName="${{ steps.ver.outputs.name }}"
 
       - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
