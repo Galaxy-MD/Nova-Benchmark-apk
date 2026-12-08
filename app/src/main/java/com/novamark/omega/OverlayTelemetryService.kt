@@ -154,7 +154,7 @@ class OverlayTelemetryService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     layoutParams.x = initialX + (event.rawX - touchX).toInt()
                     layoutParams.y = initialY + (event.rawY - touchY).toInt()
-                    windowManager?.updateViewLayout(v.parent ?: v, layoutParams)
+                    windowManager?.updateViewLayout(rootContainer ?: v, layoutParams)
                     true
                 }
                 else -> false
